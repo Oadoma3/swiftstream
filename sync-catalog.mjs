@@ -115,6 +115,30 @@ const byTitle = new Map();
 allRaw.forEach(s => { if (s && s.name) byTitle.set(s.name.toLowerCase(), s); });
 
 const buckets = Object.fromEntries(PROVIDERS_META.map(p => [p.id, []]));
+
+// Keep show IDs stable between runs. Saved libraries (user_libraries rows and guest storage) are keyed by
+// provider_id + show_id, so a show must keep the ID it had in the previous data.js. Shows seen for the first
+// time get a new ID above the provider's high-water mark (NEXT_SHOW_IDS, written into data.js), so the ID of a
+// show that drops out of the catalog is never handed to a different show later.
+const prevIds = Object.fromEntries(PROVIDERS_META.map(p => [p.id, new Map()]));
+const nextFreeId = Object.fromEntries(PROVIDERS_META.map(p => [p.id, 1]));
+try {
+  const prev = await import("./data.js");
+  for (const prov of prev.PROVIDERS || []) {
+    if (!prevIds[prov.id]) continue;
+    for (const s of prov.shows || []) {
+      if (!Number.isInteger(s.id) || typeof s.title !== "string") continue;
+      prevIds[prov.id].set(s.title.toLowerCase(), s.id);
+      nextFreeId[prov.id] = Math.max(nextFreeId[prov.id], s.id + 1);
+    }
+  }
+  for (const [id, next] of Object.entries(prev.NEXT_SHOW_IDS || {})) {
+    if (id in nextFreeId && Number.isInteger(next)) nextFreeId[id] = Math.max(nextFreeId[id], next);
+  }
+  console.log("Loaded previous data.js show IDs so existing IDs stay stable.");
+} catch (err) {
+  console.log(`No previous data.js IDs loaded (${err.message}); numbering from 1.`);
+}
 const seenTitlesPerProv = Object.fromEntries(PROVIDERS_META.map(p => [p.id, new Set()]));
 
 function addShowToProv(prov, raw, customTitle = null, allMatchedNames = null) {
@@ -126,7 +150,7 @@ function addShowToProv(prov, raw, customTitle = null, allMatchedNames = null) {
   const syn = stripHtml(raw.summary);
   if (syn.length < 25) return false;
 
-  const nextId = buckets[prov.id].length + 1;
+  const nextId = prevIds[prov.id].get(lower) ?? nextFreeId[prov.id]++;
   const genres = (raw.genres && raw.genres.length ? [...raw.genres] : ["Drama"]).slice(0, 3);
   if (prov.id === "crunchyroll" && !genres.includes("Anime")) genres.unshift("Anime");
   if (prov.id === "espn" && !genres.includes("Sports")) genres.unshift("Sports");
@@ -158,7 +182,7 @@ function addShowToProv(prov, raw, customTitle = null, allMatchedNames = null) {
   return true;
 }
 
-// 1. Seed curated flagship shows in slots 1..N so existing user progress stays intact
+// 1. Seed curated flagship shows first so they lead each provider deck
 for (const prov of PROVIDERS_META) {
   const list = CURATED[prov.id] || [];
   for (const t of list) {
@@ -247,6 +271,9 @@ const S = (id, title, year, communityScore, seasons, episodes, genres, platforms
 export const PROVIDERS = [
 ${providerBlocks.join(",\n")}
 ];
+
+// Next unused show ID per provider. Read by sync-catalog.mjs so retired IDs are never reused.
+export const NEXT_SHOW_IDS = ${JSON.stringify(nextFreeId)};
 
 export const ACTIONS = {
   seen: { label: "Seen it",       color: "var(--seen)", key: "\\u2192" },

@@ -49,11 +49,10 @@ jobs:
         run: |
           if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
 
-      - name: Sync catalog to Supabase and rewrite data.js
+      # sync-catalog.mjs only reads TVMaze and rewrites data.js; it never talks to Supabase.
+      # Don't hand it the service-role key (which bypasses row-level security) unless a step really needs it.
+      - name: Fetch TVMaze catalog and rewrite data.js
         if: steps.gate.outputs.run == 'true'
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node sync-catalog.mjs
 
       - name: Commit data.js if it changed
